@@ -178,6 +178,8 @@ global_actions
     flex-direction: column;
     justify-content: space-between;
     padding: 20px;
+    margin-left: 50px;
+    margin-right: 50px;
     box-sizing: border-box;
     pointer-events: none;
 }

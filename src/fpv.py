@@ -1,13 +1,18 @@
-from flask import Flask, Response, render_template, request
+from flask import Flask, Response, render_template, request, jsonify
 from signal import pause
-from threading import Thread, Lock
+from threading import Thread, Event, Lock
 from ntfy import send_notif
 import cv2 
 import time
+import uuid
 from functools import wraps
 import secrets
 
 app = Flask(__name__)
+
+STREAM_FPS = 20
+JPEG_QUALITY = 60
+WATCHDOG_TIMEOUT = 0.5
 
 current_speed = 1
 current_gain = 10.0
@@ -16,17 +21,70 @@ current_exposure = 3000
 connected_clients = 0
 connected_clients_lock = Lock()
 
+
+# ai helped me here
+class CameraStream:
+    def __init__(self, camera, fps=STREAM_FPS, quality=JPEG_QUALITY):
+        self.camera = camera
+        self.interval = 1.0 / fps
+        self.quality = quality
+        self.frame = None
+        self.fps_measured = 0.0
+        self._new_frame = Event()
+        self._lock = Lock()
+        self._alive = True
+
+    def _loop(self):
+        next_t = time.monotonic()
+        count, t_fps = 0, time.monotonic()
+        while self._alive:
+            try:
+                frame = self.camera.capture_array()
+            except Exception as e:
+                print("[streamer] capture error:", e)
+                time.sleep(0.2)
+                continue
+            ok, buf = cv2.imencode(
+                ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), self.quality]
+            )
+            if ok:
+                with self._lock:
+                    self.frame = buf.tobytes()
+                self._new_frame.set()
+            next_t += self.interval
+            delay = next_t - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            else:
+                next_t = time.monotonic()
+            count += 1
+            now = time.monotonic()
+            if now - t_fps >= 5.0:
+                self.fps_measured = round(count / (now - t_fps), 1)
+                count, t_fps = 0, now
+
+    def latest(self, timeout=0.5):
+        self._new_frame.wait(timeout)
+        self._new_frame.clear()
+        with self._lock:
+            return self.frame
+
+    def start(self):
+        Thread(target=self._loop, daemon=True).start()
+
+
 def generate_frames(robot):
     global connected_clients
     with connected_clients_lock:
         connected_clients += 1
     try:
         while True:
-            frame = robot.camera_frame()
-            ret, buffer = cv2.imencode('.jpg', frame)
-            frame_bytes = buffer.tobytes()
-            yield (b'--frame\r\n'
-                b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+            data = robot.streamer.latest(0.5)
+            if data:
+                yield (b'--frame\r\n'
+                       b'Content-Type: image/jpeg\r\n'
+                       b'Content-Length: ' + str(len(data)).encode() + b'\r\n\r\n'
+                       + data + b'\r\n')
     finally:
         with connected_clients_lock:
             connected_clients -= 1
@@ -45,11 +103,81 @@ def require_auth(f):
     return decorated
 
 
+# websocket management (ai)
+_tickets = {}
+
+
+def _new_ticket():
+    t = uuid.uuid4().hex
+    _tickets[t] = time.monotonic() + 30
+    return t
+
+
+def _consume_ticket(t):
+    exp = _tickets.pop(t, 0)
+    return exp != 0 and time.monotonic() <= exp
+
+
+def _register_ws(robot):
+    try:
+        from flask_sock import Sock
+    except ImportError:
+        print("[fpv.py] flask-sock absent -> WebSocket désactivée "
+              "(pip install flask-sock simple-websocket). Routes HTTP conservées.")
+        return
+
+    sock = Sock(app)
+
+    @sock.route('/ws')
+    def ws_entry(ws):
+        if not _consume_ticket(request.args.get("ticket", "")):
+            try:
+                ws.close()
+            except Exception:
+                pass
+            return
+        global current_speed
+        while True:
+            try:
+                raw = ws.receive()
+            except Exception:
+                return
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+            cmd = msg.get("cmd")
+            if cmd == "mot":
+                robot.last_cmd = time.monotonic()
+                robot.mot(msg.get("direction", "stop"), current_speed)
+            elif cmd == "speed":
+                current_speed = float(msg.get("value", 1.0))
+            elif cmd == "buzzer":
+                robot.toggle_buzzer()
+            elif cmd == "gain":
+                robot.set_camera_gain(float(msg.get("value", 10.0)))
+            elif cmd == "exposure":
+                robot.set_camera_exposure(float(msg.get("value", 3000)))
+
+    print("[fpv.py] WebSocket active sur /ws (ticket requis)")
+
+
+def _read_cpu_temp():
+    with open("/sys/class/thermal/thermal_zone0/temp") as f:
+        return round(int(f.read()) / 1000)
+
+
 def start_fpv(robot):
     print("** fpv mode selected **")
     send_notif("fpv.py launched", "visit the website to control the robot", "default", "white_check_mark")
     robot.red_led.on()
-    print(robot.battery_level())
+    
+    robot.streamer = CameraStream(robot.camera)
+    robot.streamer.start()
+    
+
+    _register_ws(robot)
+
     @app.route('/video_feed')
     @require_auth
     def video_feed():
@@ -78,13 +206,11 @@ def start_fpv(robot):
     @require_auth
     def gain(gain):
         robot.set_camera_gain(float(gain))
-        return "[fpv.py] new gain set"
 
     @app.route('/exposure/<exposure>')
     @require_auth
     def exposure(exposure):
         robot.set_camera_exposure(float(exposure))
-        return "[fpv.py] new exposure set"
 
     @app.route('/clients')
     @require_auth
@@ -106,9 +232,22 @@ def start_fpv(robot):
     @app.route("/cpu_temp")
     @require_auth
     def cpu_temp():
-        with open("/sys/class/thermal/thermal_zone0/temp") as f:
-            temp = int(f.read()) / 1000
-        return str(round(temp))
+        return str(_read_cpu_temp())
+
+    @app.route('/status')
+    @require_auth
+    def status():
+        return jsonify(
+            battery=robot.battery_level(),
+            cpu_temp=_read_cpu_temp(),
+            clients=connected_clients,
+            fps=robot.streamer.fps_measured,
+        )
+
+    @app.route('/ws_ticket')
+    @require_auth
+    def ws_ticket():
+        return _new_ticket()
     
     app.run(host='0.0.0.0', port=8080, threaded=True)
     print("[fpv.py] web server launched")

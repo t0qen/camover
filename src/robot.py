@@ -5,6 +5,7 @@ import cv2
 import time
 from threading import Thread
 from signal import pause
+from libcamera import Transform
 
 class Robot:
     def __init__(self):
@@ -24,7 +25,12 @@ class Robot:
         
         # camera
         self.camera = Picamera2()
-        camera_conf = self.camera.create_video_configuration(main={"size": (1280, 720)})
+        # camera_conf = self.camera.create_video_configuration(main={"size": (1280, 720)})
+        camera_conf = self.camera.create_video_configuration(
+            main={"size": (960, 540), "format": "BGR888"},
+            transform=Transform(hflip=True, vflip=True),
+        )
+        
         self.camera.configure(camera_conf)
         self.camera.start()
         self.camera.set_controls({
@@ -38,6 +44,7 @@ class Robot:
         self.red_led = PWMLED(24)
     
         self.buzzer_state = False
+        self.was_moving_forward = True
 
     def raw_mot(self, m1a, m1b, m2a, m2b):
         self.mot1a.value = m1a
@@ -57,10 +64,11 @@ class Robot:
     #         time.sleep(0.03)
 
     def camera_frame(self):
-        frame = self.camera.capture_array()
-        frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-        frame = cv2.flip(frame, -1)
-        return frame
+        return self.camera.capture_array()
+        # frame = self.camera.capture_array()
+        # frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+        # frame = cv2.flip(frame, -1)
+        # return frame
 
     def set_camera_gain(self, value):
         print(value)
@@ -112,9 +120,11 @@ class Robot:
         self.mot1b.value = 0
         self.mot2a.value = 0
         if direction == "forward":
+            self.was_moving_forward = True
             self.mot1a.value = pwm
             self.mot2b.value = pwm
         elif direction == "backward":
+            self.was_moving_forward = False
             self.mot1b.value = pwm
             self.mot2a.value = pwm
         elif direction == "fast_turn_right":
@@ -124,11 +134,19 @@ class Robot:
             self.mot1a.value = pwm
             self.mot2a.value = pwm
         elif direction == "turn_left":
-            self.mot1a.value = pwm 
-            self.mot2b.value = pwm / 3
+            if self.was_moving_forward:
+                self.mot1a.value = pwm 
+                self.mot2b.value = pwm / 3
+            else:
+                self.mot1b.value = pwm 
+                self.mot2a.value = pwm / 3
         elif direction == "turn_right":
-            self.mot1a.value = pwm / 3
-            self.mot2b.value = pwm
+            if self.was_moving_forward:
+                self.mot1a.value = pwm / 3
+                self.mot2b.value = pwm
+            else:
+                self.mot1b.value = pwm / 3
+                self.mot2a.value = pwm
         elif direction == "stop":
             self.mot1a.value = 0 
             self.mot2b.value = 0
