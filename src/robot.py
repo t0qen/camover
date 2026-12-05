@@ -71,14 +71,11 @@ class Robot:
         # return frame
 
     def set_camera_gain(self, value):
-        print(value)
         if value < 50.0 and value > 1.0:
-            print(value)
             self.camera.set_controls({"AnalogueGain": float(value)})
 
     def set_camera_exposure(self, value):
         try:
-            print(value)
             self.camera.set_controls({"ExposureTime": int(value)})
         except Exception as e:
             print(f"[robot.py] set_exposure error: {e}")
@@ -110,11 +107,9 @@ class Robot:
             vin = struct.unpack('<f', byte_data)[0]
             return round(vin, 2)
         except Exception as e:
-            print(f"error reading battery level : {e}")
             return None
 
     def mot(self, direction, pwm=1.0):
-        print("[robot.py] direction:", str(direction), ", speed:", str(pwm))
         self.mot1a.value = 0
         self.mot2b.value = 0
         self.mot1b.value = 0

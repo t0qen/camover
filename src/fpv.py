@@ -7,6 +7,8 @@ import time
 import uuid
 from functools import wraps
 import secrets
+import json
+from flask_sock import Sock
 
 app = Flask(__name__)
 
@@ -109,7 +111,7 @@ _tickets = {}
 
 def _new_ticket():
     t = uuid.uuid4().hex
-    _tickets[t] = time.monotonic() + 30
+    _tickets[t] = time.monotonic() + 30 # expiration
     return t
 
 
@@ -119,12 +121,6 @@ def _consume_ticket(t):
 
 
 def _register_ws(robot):
-    try:
-        from flask_sock import Sock
-    except ImportError:
-        print("[fpv.py] flask-sock absent -> WebSocket désactivée "
-              "(pip install flask-sock simple-websocket). Routes HTTP conservées.")
-        return
 
     sock = Sock(app)
 
@@ -166,6 +162,16 @@ def _read_cpu_temp():
     with open("/sys/class/thermal/thermal_zone0/temp") as f:
         return round(int(f.read()) / 1000)
 
+# watchdog that cuts motors after WATCHDOG_TIMEOUT s of no commands
+def start_watchdog(robot):
+    robot.last_cmd = time.monotonic()
+    def _watch():
+        while True:
+            if time.monotonic() - getattr(robot, "last_cmd", 0) > WATCHDOG_TIMEOUT:
+                robot.mot("stop")
+                robot.last_cmd = time.monotonic()
+            time.sleep(0.2)
+    Thread(target=_watch, daemon=True).start()
 
 def start_fpv(robot):
     print("** fpv mode selected **")
@@ -175,7 +181,7 @@ def start_fpv(robot):
     robot.streamer = CameraStream(robot.camera)
     robot.streamer.start()
     
-
+    start_watchdog(robot)
     _register_ws(robot)
 
     @app.route('/video_feed')
@@ -191,6 +197,7 @@ def start_fpv(robot):
     @app.route('/control/<direction>')
     @require_auth
     def control(direction):
+        robot.last_cmd = time.monotonic()
         robot.mot(direction, current_speed)
         return "[fpv.py] command sent to motor"
 
@@ -206,16 +213,18 @@ def start_fpv(robot):
     @require_auth
     def gain(gain):
         robot.set_camera_gain(float(gain))
+        return "[fpv.py] new gain set" 
 
     @app.route('/exposure/<exposure>')
     @require_auth
     def exposure(exposure):
         robot.set_camera_exposure(float(exposure))
+        return "[fpv.py] new exposure set"
 
     @app.route('/clients')
     @require_auth
-    def connected_clients():
-        global connected_clients
+    def clients_count():
+        # global connected_clients
         return str(connected_clients)
 
     @app.route('/battery')

@@ -1,248 +1,181 @@
-let keys = {};
-let button = {};
-let current_button = "";
-let last_command = "";
-let last_buzzer_state = false;
-let is_fullscreen = false
-let global_speed = 1;
-let global_gain = 10.0;
-let global_exposure = 3000;
+// re writed with the help of ai intriducing a websocket connection
 
-document.addEventListener("keydown", keyDownHandler);
-document.addEventListener("keyup", keyUpHandler);
-setInterval(main, 100);
-document.documentElement.requestFullscreen();
+let ws = null;
+let ws_ready = false;
 
-const speed_slider = document.getElementById('speed-slider');
-const gain_slider = document.getElementById('gain-slider');
-const exposure_slider = document.getElementById('exposure-slider');
-const speed_display = document.getElementById('speed-display');
-const gain_display = document.getElementById('gain-display');
-const exposure_display = document.getElementById('exposure-display');
-const battery_level = document.getElementById('battery-level');
-const cpu_temp = document.getElementById('cpu-temp');
-const connected_clients = document.getElementById('connected-clients-display');
+const pressed_keys = [];
+let kb_timer = null;
 
-speed_display.textContent = "speed";
-gain_display.textContent = "gain";
-exposure_display.textContent = "exposure";
+const KEYMAP = {
+    'z': 'forward', 'w': 'forward',
+    's': 'backward',
+    'q': 'fast_turn_left', 'e': 'fast_turn_right',
+    'a': 'turn_left', 'd': 'turn_right',
+};
 
-speed_slider.addEventListener('input', () => {
-    global_speed = parseFloat(speed_slider.value);
-    speed_display.textContent = global_speed.toFixed(2);
-    fetch(`/speed/${global_speed}`);
-});
-let gain_timer;
-gain_slider.addEventListener('input', () => {
-    global_gain = parseFloat(gain_slider.value);
-    gain_display.textContent = global_gain.toFixed(2);
-    clearTimeout(gain_timer);
-    gain_timer = setTimeout(() => fetch(`/gain/${global_gain}`), 80);
-});
-let exposure_timer;
-exposure_slider.addEventListener('input', () => {
-    global_exposure = parseFloat(exposure_slider.value);
-    exposure_display.textContent = global_exposure.toFixed(0);
-    clearTimeout(exposure_timer);
-    exposure_timer = setTimeout(() => fetch(`/exposure/${global_exposure}`), 100);
-});
-
-setInterval(() => {
-    fetch('/clients')
-        .then(r => r.text())
-        .then(count => {
-            connected_clients.textContent = "people: " + count;
-        });
-}, 2000);
-
-// battery refresh
-setInterval(function () {
-    fetch('/battery')
-        .then(response => response.text())
-        .then(level => {
-            battery_level.textContent = `${level}V`;
-        });
-}, 5000);
-setInterval(() => {
-    fetch('/cpu_temp')
-        .then(response => response.text())
-        .then(temp => {
-            document.getElementById('cpu-temp').textContent = `${temp}°C`;
-        });
-}, 2000);
-
-
-function main() {
-    console.log(button);
-    let command = "";
-
-    if (keys["w"] || button["forward"]) command = "forward";
-    else if (keys["q"] || button["fast_turn_left"]) command = "fast_turn_left";
-    else if (keys["e"] || button["fast_turn_right"]) command = "fast_turn_right";
-    else if (keys["a"] || button["turn_left"]) command = "turn_left";
-    else if (keys["d"] || button["turn_right"]) command = "turn_right";
-    else if (keys["s"] || button["backward"]) command = "backward";
-    else if (keys[" "] || button["buzzer"]) command = "buzzer";
-    //     if (!last_buzzer_state) {
-    //         fetch(`/buzzer`);
-    //         last_buzzer_state = true;
-    //     } else {
-    //         last_buzzer_state = false;
-    //     }
-
-    //     command = "stop"
-    // }
-    else command = "stop";
-
-    send_command(command);
+function send_with_http(obj) { // back up if websocket doesnt work
+    if (obj.cmd === 'mot') fetch('/control/' + obj.direction).catch(() => { });
+    else if (obj.cmd === 'speed') fetch('/speed/' + obj.value).catch(() => { });
+    else if (obj.cmd === 'buzzer') fetch('/buzzer').catch(() => { });
+    else if (obj.cmd === 'gain') fetch('/gain/' + obj.value).catch(() => { });
+    else if (obj.cmd === 'exposure') fetch('/exposure/' + obj.value).catch(() => { });
 }
 
+function send(obj) {
+    if (ws_ready && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(obj));
+    } else {  // if ws doesnt work
+        send_with_http(obj);
+    }
+}
 
-function send_command(command) {
-    //console.log("send", command);
+async function connect_ws() {
+    try {
+        const r = await fetch('/ws_ticket'); // get a ws ticket
+        if (!r.ok) throw new Error('ticket refused');
+        const t = await r.text();
+        ws = new WebSocket('ws://' + location.host + '/ws?ticket=' + t);
+        ws.onopen = () => {
+            ws_ready = true;
+            console.log('ws connected');
+        };
+        ws.onclose = () => {
+            ws_ready = false;
+            setTimeout(connect_ws, 2000); // automaticly reconnects
+        };
+        ws.onerror = () => { try { ws.close(); } catch (e) { } };
+    } catch (e) {
+        setTimeout(connect_ws, 2000);
+    }
+}
+connect_ws();
 
-    if (command != last_command) {
-        last_command = command;
-        if (command == "buzzer") {
-            fetch(`/buzzer`);
-        } else {
-            fetch(`/control/${command}`);
-        }
-    } else {
+
+function hold_button(id, direction) {
+    const el = document.getElementById(id);
+    let timer = null;
+    const start = (e) => {
+        e.preventDefault();
+        send({ cmd: 'mot', direction: direction });
+        clearInterval(timer);
+        timer = setInterval(() => send({ cmd: 'mot', direction: direction }), 200);
+    };
+    const stop = () => {
+        if (timer) { clearInterval(timer); timer = null; }
+        send({ cmd: 'mot', direction: 'stop' });
+    };
+    el.addEventListener('pointerdown', start);
+    el.addEventListener('pointerup', stop);
+    el.addEventListener('pointercancel', stop);
+    el.addEventListener('pointerleave', stop);
+}
+
+hold_button('forward', 'forward');
+hold_button('backward', 'backward');
+hold_button('turn_left', 'turn_left');
+hold_button('turn_right', 'turn_right');
+hold_button('fast_turn_left', 'fast_turn_left');
+hold_button('fast_turn_right', 'fast_turn_right');
+
+
+document.getElementById('buzzer').addEventListener('pointerdown', () => send({ cmd: 'buzzer' }));
+
+function kb_direction(e) {
+    const base = KEYMAP[e.key.toLowerCase()];
+    if (!base) return null;
+    if (e.shiftKey && base.startsWith('turn_')) return 'fast_' + base;
+    return base;
+}
+function kb_send() {
+    const dir = pressed_keys[pressed_keys.length - 1];
+    if (dir) send({ cmd: 'mot', direction: dir });
+}
+
+window.addEventListener('keydown', (e) => {
+    if (e.target && e.target.tagName === 'INPUT') return; // slider  selection
+    const key = e.key.toLowerCase();
+
+    if (key === ' ') {
+        e.preventDefault();
+        if (!e.repeat) send({ cmd: 'buzzer' });
         return;
     }
-}
-
-
-function keyDownHandler(e) {
-    keys[e.key] = true;
-}
-
-function keyUpHandler(e) {
-    keys[e.key] = false;
-}
-
-
-
-// mobile part
-document.addEventListener("contextmenu", function (e) {
+    console.log("fesfs");
+    const dir = kb_direction(e);
+    if (!dir) return;
     e.preventDefault();
+    if (e.repeat) return;
+    pressed_keys.push(dir);
+    kb_send();
+    clearInterval(kb_timer);
+    kb_timer = setInterval(kb_send, 200);
 });
-window.addEventListener("blur", () => {
-    for (const key in button) {
-        button[key] = false;
-    }
-});
-document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-        for (const key in button) {
-            button[key] = false;
-        }
-    }
-});
-
-document.getElementById("fullscreen").addEventListener("click", () => {
-    if (is_fullscreen) {
-        document.exitFullscreen();
+window.addEventListener('keyup', (e) => {
+    const dir = kb_direction(e);
+    if (!dir) return;
+    const i = pressed_keys.lastIndexOf(dir);
+    if (i !== -1) pressed_keys.splice(i, 1);
+    if (pressed_keys.length) {
+        kb_send();
     } else {
-        document.documentElement.requestFullscreen();
-        try {
-            screen.orientation.lock("landscape");
-        } catch (err) {
-            console.log("Orientation lock non supporté");
-        }
+        clearInterval(kb_timer);
+        kb_timer = null;
+        send({ cmd: 'mot', direction: 'stop' });
     }
-    is_fullscreen = !is_fullscreen
+});
+window.addEventListener('blur', () => { // cut communication if we change tab
+    pressed_keys.length = 0;
+    if (kb_timer) { clearInterval(kb_timer); kb_timer = null; }
+    send({ cmd: 'mot', direction: 'stop' });
 });
 
-// mobile inputs (longgggg)
-document.getElementById("forward").addEventListener("pointerdown", () => {
-    button["forward"] = true;
+function bind_slider(sliderId, displayId, fmt, cmd) {
+    const slider = document.getElementById(sliderId);
+    const display = document.getElementById(displayId);
+    let pending = null;
+    let lastSent = 0;
+    const apply = () => {
+        const v = parseFloat(slider.value);
+        display.textContent = fmt(v);
+        const now = Date.now();
+        if (now - lastSent >= 150) {
+            lastSent = now;
+            send({ cmd: cmd, value: v });
+        } else {
+            clearTimeout(pending);
+            pending = setTimeout(() => {
+                lastSent = Date.now();
+                send({ cmd: cmd, value: parseFloat(slider.value) });
+            }, 160);
+        }
+    };
+    slider.addEventListener('input', apply);
+    display.textContent = fmt(parseFloat(slider.value));
+}
+
+bind_slider('speed-slider', 'speed-display', v => v.toFixed(2), 'speed');
+bind_slider('gain-slider', 'gain-display', v => v.toFixed(2), 'gain');
+bind_slider('exposure-slider', 'exposure-display', v => v.toFixed(0), 'exposure');
+
+async function poll_status() {
+    try {
+        const r = await fetch('/status');
+        if (!r.ok) return;
+        const s = await r.json();
+        const bat = document.getElementById('battery-level');
+        if (s.battery !== null && s.battery !== undefined) {
+            bat.textContent = s.battery.toFixed(2) + 'V';
+        }
+        document.getElementById('cpu-temp').textContent = s.cpu_temp + '°C';
+        document.getElementById('connected-clients-display').textContent = 'people: ' + s.clients;
+    } catch (e) { }
+}
+setInterval(poll_status, 1000);
+poll_status();
+
+document.getElementById('fullscreen').addEventListener('pointerdown', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
 });
 
-document.getElementById("forward").addEventListener("pointerup", () => {
-    button["forward"] = false;
-});
-
-document.getElementById("forward").addEventListener("pointercancel", () => {
-    button["forward"] = false;
-});
-
-
-document.getElementById("turn_left").addEventListener("pointerdown", () => {
-    button["turn_left"] = true;
-});
-
-document.getElementById("turn_left").addEventListener("pointerup", () => {
-    button["turn_left"] = false;
-});
-
-document.getElementById("turn_left").addEventListener("pointercancel", () => {
-    button["turn_left"] = false;
-});
-
-
-document.getElementById("turn_right").addEventListener("pointerdown", () => {
-    button["turn_right"] = true;
-});
-
-document.getElementById("turn_right").addEventListener("pointerup", () => {
-    button["turn_right"] = false;
-});
-
-document.getElementById("turn_right").addEventListener("pointercancel", () => {
-    button["turn_right"] = false;
-});
-
-
-document.getElementById("fast_turn_left").addEventListener("pointerdown", () => {
-    button["fast_turn_left"] = true;
-});
-
-document.getElementById("fast_turn_left").addEventListener("pointerup", () => {
-    button["fast_turn_left"] = false;
-});
-
-document.getElementById("fast_turn_left").addEventListener("pointercancel", () => {
-    button["fast_turn_left"] = false;
-});
-
-
-document.getElementById("fast_turn_right").addEventListener("pointerdown", () => {
-    button["fast_turn_right"] = true;
-});
-
-document.getElementById("fast_turn_right").addEventListener("pointerup", () => {
-    button["fast_turn_right"] = false;
-});
-
-document.getElementById("fast_turn_right").addEventListener("pointercancel", () => {
-    button["fast_turn_right"] = false;
-});
-
-
-document.getElementById("backward").addEventListener("pointerdown", () => {
-    button["backward"] = true;
-});
-
-document.getElementById("backward").addEventListener("pointerup", () => {
-    button["backward"] = false;
-});
-
-document.getElementById("backward").addEventListener("pointercancel", () => {
-    button["backward"] = false;
-});
-
-
-document.getElementById("buzzer").addEventListener("pointerdown", () => {
-    button["buzzer"] = true;
-});
-
-document.getElementById("buzzer").addEventListener("pointerup", () => {
-    button["buzzer"] = false;
-});
-
-document.getElementById("buzzer").addEventListener("pointercancel", () => {
-    button["buzzer"] = false;
-});
-
+document.addEventListener('contextmenu', (e) => e.preventDefault()); 
