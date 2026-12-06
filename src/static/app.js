@@ -2,7 +2,6 @@
 
 let ws = null;
 let ws_ready = false;
-
 const pressed_keys = [];
 let kb_timer = null;
 
@@ -22,11 +21,14 @@ function send_with_http(obj) { // back up if websocket doesnt work
 }
 
 function send(obj) {
+    console.log(obj);
     if (ws_ready && ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(obj));
+        console.log("SENDS");
     } else {  // if ws doesnt work
         send_with_http(obj);
     }
+
 }
 
 async function connect_ws() {
@@ -34,7 +36,8 @@ async function connect_ws() {
         const r = await fetch('/ws_ticket'); // get a ws ticket
         if (!r.ok) throw new Error('ticket refused');
         const t = await r.text();
-        ws = new WebSocket('ws://' + location.host + '/ws?ticket=' + t);
+        const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+        ws = new WebSocket(scheme + '://' + location.host + '/ws?ticket=' + t);
         ws.onopen = () => {
             ws_ready = true;
             console.log('ws connected');
@@ -80,6 +83,9 @@ hold_button('fast_turn_right', 'fast_turn_right');
 
 document.getElementById('buzzer').addEventListener('pointerdown', () => send({ cmd: 'buzzer' }));
 
+
+
+
 function kb_direction(e) {
     const base = KEYMAP[e.key.toLowerCase()];
     if (!base) return null;
@@ -100,7 +106,6 @@ window.addEventListener('keydown', (e) => {
         if (!e.repeat) send({ cmd: 'buzzer' });
         return;
     }
-    console.log("fesfs");
     const dir = kb_direction(e);
     if (!dir) return;
     e.preventDefault();
@@ -178,4 +183,115 @@ document.getElementById('fullscreen').addEventListener('pointerdown', () => {
     else document.documentElement.requestFullscreen();
 });
 
-document.addEventListener('contextmenu', (e) => e.preventDefault()); 
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+
+
+// gamepad section (associated with the drive() function)
+let gamepad_loop_started = false;
+let gamepad_loop_start;
+let gamepad_thrust;
+let gamepad_steering_wheel;
+let gamepad_reverse;
+let gamepad_stop;
+let gamepad_fast_turn_right;
+let gamepad_fast_turn_left;
+let gamepad_buzzer;
+let gamepad_frames = 0;
+let gamepad_ready = false;
+let last_drive = null; 
+let last_drive_time = 0;
+const DEAD_ZONE = 0.1;
+
+window.addEventListener("gamepadconnected", (e) => {
+    if (!gamepad_loop_started) {
+        gamepad_loop();
+        gamepad_loop_started = true;
+        gamepad_frames = 0;
+        gamepad_ready = false;
+        document.querySelector(".buttons-bottom").classList.add("hided");
+    }
+
+});
+window.addEventListener("gamepaddisconnected", (e) => {
+    cancelAnimationFrame(gamepad_loop_start);
+    gamepad_loop_started = false;
+    gamepad_frames = 0;
+    gamepad_ready = false;
+    send({ cmd: 'mot', direction: 'stop' });
+    document.querySelector(".buttons-bottom").classList.remove("hided");
+});
+
+function gamepad_loop() {
+    gamepad_loop_start = requestAnimationFrame(gamepad_loop);
+
+    const gamepads = navigator.getGamepads();
+    if (!gamepads) {
+        return;
+    }
+
+    const gp = gamepads && [...gamepads].find(p => p && p.connected);
+
+    if (!gamepad_ready) {
+        gamepad_frames++;
+        if (gamepad_frames > 10 && gp.buttons[7].value > 0.9 && gp.axes[1] > 0.9) {
+            gamepad_ready = true;
+        }
+        return;
+    }
+
+    gamepad_stop = gp.buttons[4].value;
+    if (gamepad_stop == 0) {
+
+        gamepad_thrust = gp.axes[1];
+        gamepad_thrust = (gamepad_thrust - 1) / -2; // remap gamepad thrust to a value between 0 and 1
+
+
+        gamepad_reverse = gp.buttons[7].value;
+        gamepad_reverse = (gamepad_reverse - 1) / -1; // trustmaster specific
+
+        let forward = true;
+        if (gamepad_reverse > DEAD_ZONE) {
+            forward = false;
+            gamepad_thrust = gamepad_reverse;
+        } else {
+            gamepad_reverse = 0;
+        }
+
+        gamepad_steering_wheel = gp.axes[0];
+        if (gamepad_steering_wheel > -DEAD_ZONE && gamepad_steering_wheel < DEAD_ZONE) {
+            gamepad_steering_wheel = 0;
+        }
+        // if (gamepad_thrust == 0 && gamepad_steering_wheel == 0) {
+        //     send({ cmd: 'mot', direction: 'stop' });
+        // } else {
+        //     send({ cmd: 'drive', thrust: gamepad_thrust, angle: gamepad_steering_wheel, forward: forward });
+        // }
+        
+        // ai help
+        const now = performance.now();
+        const stopped = gamepad_stop > 0 || (gamepad_thrust === 0 && gamepad_steering_wheel === 0);
+
+        if (stopped) {
+            if (last_drive !== null || now - last_drive_time > 200) {
+                send({ cmd: 'mot', direction: 'stop' });
+                last_drive = null;
+                last_drive_time = now;
+            }
+        } else {
+            const changed = last_drive === null
+                || forward !== last_drive.forward
+                || Math.abs(gamepad_thrust - last_drive.thrust) > 0.04
+                || Math.abs(gamepad_steering_wheel - last_drive.angle) > 0.04;
+            if (changed || now - last_drive_time > 200) {
+                send({ cmd: 'drive', thrust: gamepad_thrust, angle: gamepad_steering_wheel, forward: forward });
+                last_drive = { thrust: gamepad_thrust, angle: gamepad_steering_wheel, forward: forward };
+                last_drive_time = now;
+            }
+        }
+    } else {
+        send({ cmd: 'mot', direction: 'stop' });
+    }
+
+
+}

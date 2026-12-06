@@ -109,6 +109,38 @@ class Robot:
         except Exception as e:
             return None
 
+    def drive(self, thrust, angle, forward=True):
+        if forward:
+            self.turning_mot2b = thrust + angle
+            if self.turning_mot2b > 1.0:
+                self.turning_mot2b = 1.0
+            if self.turning_mot2b < 0:
+                self.turning_mot2b = 0
+            self.mot2b.value = self.turning_mot2b
+
+            self.turning_mot1a = thrust - angle
+            if self.turning_mot1a > 1.0:
+                self.turning_mot1a = 1.0
+            if self.turning_mot1a < 0:
+                self.turning_mot1a = 0
+            self.mot1a.value = self.turning_mot1a
+
+        else:
+            self.turning_mot2a = thrust + angle
+            if self.turning_mot2a > 1.0:
+                self.turning_mot2a = 1.0
+            if self.turning_mot2a < 0:
+                self.turning_mot2a = 0
+            self.mot2a.value = self.turning_mot2a
+
+            self.turning_mot1b = thrust - angle
+            if self.turning_mot1b > 1.0:
+                self.turning_mot1b = 1.0
+            if self.turning_mot1b < 0:
+                self.turning_mot1b = 0
+            self.mot1b.value = self.turning_mot1b
+
+
     def mot(self, direction, pwm=1.0):
         self.mot1a.value = 0
         self.mot2b.value = 0

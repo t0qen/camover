@@ -143,6 +143,10 @@ def _register_ws(robot):
             except Exception:
                 continue
             cmd = msg.get("cmd")
+            if cmd == "drive":
+                robot.last_cmd = time.monotonic()
+                robot.drive(msg.get("thrust"), msg.get("angle"), msg.get("forward"))
+                print("[fpv.py] drive !")
             if cmd == "mot":
                 robot.last_cmd = time.monotonic()
                 robot.mot(msg.get("direction", "stop"), current_speed)
