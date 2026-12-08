@@ -77,19 +77,20 @@ class CameraStream:
 
 def generate_frames(robot):
     global connected_clients
-    with connected_clients_lock:
-        connected_clients += 1
-    try:
-        while True:
-            data = robot.streamer.latest(0.5)
-            if data:
-                yield (b'--frame\r\n'
-                       b'Content-Type: image/jpeg\r\n'
-                       b'Content-Length: ' + str(len(data)).encode() + b'\r\n\r\n'
-                       + data + b'\r\n')
-    finally:
+    if connected_clients > 0:
         with connected_clients_lock:
-            connected_clients -= 1
+            connected_clients += 1
+        try:
+            while True:
+                data = robot.streamer.latest(0.5)
+                if data:
+                    yield (b'--frame\r\n'
+                        b'Content-Type: image/jpeg\r\n'
+                        b'Content-Length: ' + str(len(data)).encode() + b'\r\n\r\n'
+                        + data + b'\r\n')
+        finally:
+            with connected_clients_lock:
+                connected_clients -= 1
 
 
 def require_auth(f):
@@ -145,7 +146,10 @@ def _register_ws(robot):
             cmd = msg.get("cmd")
             if cmd == "drive":
                 robot.last_cmd = time.monotonic()
-                robot.drive(msg.get("thrust"), msg.get("angle"), msg.get("forward"))
+                thrust = float(msg.get("thrust") or 0)
+                angle = float(msg.get("angle") or 0)
+                forward = float(msg.get("forward") or 0)
+                robot.drive(thrust, angle, forward)
                 print("[fpv.py] drive !")
             if cmd == "mot":
                 robot.last_cmd = time.monotonic()

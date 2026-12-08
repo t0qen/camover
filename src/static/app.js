@@ -199,7 +199,7 @@ let gamepad_fast_turn_left;
 let gamepad_buzzer;
 let gamepad_frames = 0;
 let gamepad_ready = false;
-let last_drive = null; 
+let last_drive = null;
 let last_drive_time = 0;
 const DEAD_ZONE = 0.1;
 
@@ -209,7 +209,7 @@ window.addEventListener("gamepadconnected", (e) => {
         gamepad_loop_started = true;
         gamepad_frames = 0;
         gamepad_ready = false;
-        document.querySelector(".buttons-bottom").classList.add("hided");
+        document.querySelector(".gamepad").classList.add("hided");
     }
 
 });
@@ -219,7 +219,7 @@ window.addEventListener("gamepaddisconnected", (e) => {
     gamepad_frames = 0;
     gamepad_ready = false;
     send({ cmd: 'mot', direction: 'stop' });
-    document.querySelector(".buttons-bottom").classList.remove("hided");
+    document.querySelector(".gamepad").classList.remove("hided");
 });
 
 function gamepad_loop() {
@@ -243,12 +243,18 @@ function gamepad_loop() {
     gamepad_stop = gp.buttons[4].value;
     if (gamepad_stop == 0) {
 
+        gamepad_buzzer = gp.buttons[8].value;
+        if (gamepad_buzzer) {
+            send({ cmd: 'buzzer' });
+        }
+
         gamepad_thrust = gp.axes[1];
         gamepad_thrust = (gamepad_thrust - 1) / -2; // remap gamepad thrust to a value between 0 and 1
 
 
         gamepad_reverse = gp.buttons[7].value;
         gamepad_reverse = (gamepad_reverse - 1) / -1; // trustmaster specific
+
 
         let forward = true;
         if (gamepad_reverse > DEAD_ZONE) {
@@ -259,15 +265,33 @@ function gamepad_loop() {
         }
 
         gamepad_steering_wheel = gp.axes[0];
-        if (gamepad_steering_wheel > -DEAD_ZONE && gamepad_steering_wheel < DEAD_ZONE) {
+
+        // if (gamepad_steering_wheel > -DEAD_ZONE && gamepad_steering_wheel < DEAD_ZONE) {
+        //     gamepad_steering_wheel = 0;
+        // } else {
+        //     if (gamepad_steering_wheel > 0) {
+        //         gamepad_steering_wheel = (gamepad_steering_wheel - DEAD_ZONE) / (1 - DEAD_ZONE);
+        //     } else {
+        //         gamepad_steering_wheel = (gamepad_steering_wheel + DEAD_ZONE) / (1 - DEAD_ZONE);
+        //     }
+
+        // }
+        if (Math.abs(gamepad_steering_wheel) < DEAD_ZONE) {
             gamepad_steering_wheel = 0;
+        } else {
+            gamepad_steering_wheel = Math.sign(gamepad_steering_wheel) * (Math.abs(gamepad_steering_wheel) - DEAD_ZONE) / (1 - DEAD_ZONE);
         }
+        
+        gamepad_steering_wheel = Math.sign(gamepad_steering_wheel) * Math.pow(Math.abs(gamepad_steering_wheel), 2);
+        
+        console.log(gamepad_steering_wheel);
+
         // if (gamepad_thrust == 0 && gamepad_steering_wheel == 0) {
         //     send({ cmd: 'mot', direction: 'stop' });
         // } else {
         //     send({ cmd: 'drive', thrust: gamepad_thrust, angle: gamepad_steering_wheel, forward: forward });
         // }
-        
+
         // ai help
         const now = performance.now();
         const stopped = gamepad_stop > 0 || (gamepad_thrust === 0 && gamepad_steering_wheel === 0);

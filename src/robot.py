@@ -71,7 +71,7 @@ class Robot:
         # return frame
 
     def set_camera_gain(self, value):
-        if value < 50.0 and value > 1.0:
+        if value <= 50.0 and value >= 1.0:
             self.camera.set_controls({"AnalogueGain": float(value)})
 
     def set_camera_exposure(self, value):
@@ -110,6 +110,7 @@ class Robot:
             return None
 
     def drive(self, thrust, angle, forward=True):
+        self.mot1a.value = self.mot1b.value = self.mot2a.value = self.mot2b.value = 0
         if forward:
             self.turning_mot2b = thrust + angle
             if self.turning_mot2b > 1.0:
