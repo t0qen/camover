@@ -28,6 +28,8 @@ class Robot:
         # camera_conf = self.camera.create_video_configuration(main={"size": (1280, 720)})
         camera_conf = self.camera.create_video_configuration(
             main={"size": (960, 540), "format": "BGR888"},
+            lores={"size": (960, 540)},
+            encode="lores",
             transform=Transform(hflip=True, vflip=True),
         )
         

@@ -9,6 +9,8 @@ from functools import wraps
 import secrets
 import json
 from flask_sock import Sock
+from stream import H264Broadcaster, sender_loop
+from picamera2.encoders import H264Encoder
 
 app = Flask(__name__)
 
@@ -77,20 +79,20 @@ class CameraStream:
 
 def generate_frames(robot):
     global connected_clients
-    if connected_clients > 0:
+    # if connected_clients > 0:
+    with connected_clients_lock:
+        connected_clients += 1
+    try:
+        while True:
+            data = robot.streamer.latest(0.5)
+            if data:
+                yield (b'--frame\r\n'
+                    b'Content-Type: image/jpeg\r\n'
+                    b'Content-Length: ' + str(len(data)).encode() + b'\r\n\r\n'
+                    + data + b'\r\n')
+    finally:
         with connected_clients_lock:
-            connected_clients += 1
-        try:
-            while True:
-                data = robot.streamer.latest(0.5)
-                if data:
-                    yield (b'--frame\r\n'
-                        b'Content-Type: image/jpeg\r\n'
-                        b'Content-Length: ' + str(len(data)).encode() + b'\r\n\r\n'
-                        + data + b'\r\n')
-        finally:
-            with connected_clients_lock:
-                connected_clients -= 1
+            connected_clients -= 1
 
 
 def require_auth(f):
@@ -162,8 +164,24 @@ def _register_ws(robot):
                 robot.set_camera_gain(float(msg.get("value", 10.0)))
             elif cmd == "exposure":
                 robot.set_camera_exposure(float(msg.get("value", 3000)))
+            elif cmd == "focus":
+                robot.camera.set_controls({
+                    "AfMode": controls.AfModeEnum.Manual,
+                    "LensPosition": float(msg.get("value", 1.0)),
+                })
 
-    print("[fpv.py] WebSocket active sur /ws (ticket requis)")
+    @sock.route('/ws_video')
+    def ws_video(ws):
+        if not _consume_ticket(request.args.get("ticket", "")):
+            return
+        cl = robot.h264.register(ws)
+        Thread(target=sender_loop, args=(cl,), daemon=True).start()
+        try:
+            while cl.alive:
+                time.sleep(1)
+        finally:
+            robot.h264.unregister(cl)
+    print("[fpv.py] active ws")
 
 
 def _read_cpu_temp():
@@ -190,6 +208,11 @@ def start_fpv(robot):
     robot.streamer.start()
     
     start_watchdog(robot)
+
+    robot.h264 = H264Broadcaster()
+    encoder = H264Encoder(bitrate=1_500_000, repeat=True, iperiod=15)
+    robot.camera.start_encoder(encoder, output=robot.h264, name="lores")
+
     _register_ws(robot)
 
     @app.route('/video_feed')

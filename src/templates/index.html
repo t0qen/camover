@@ -5,7 +5,7 @@
     <link rel="stylesheet" href="/static/style.css" />
     <link rel="manifest" href="/static/manifest.json">
     <title>camover</title>
-     <meta charset="UTF-8">
+    <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 
@@ -14,7 +14,8 @@
     <!-- <p class="title">~ camover ~</p> -->
 
     <div class="stream">
-        <img id="stream-id" src="/video_feed">
+        <!-- <img id="stream-id" src="/video_feed"> -->
+        <canvas id="stream-id"></canvas>
         <div class="global_actions">
             <div class="header">
                 <div class="data">
@@ -50,7 +51,7 @@
                 </div>
 
                 <div class="buttons-main">
-                    <div class="global-controller">
+                    <div class="global-controller gamepad">
                         <button class="button" id="buzzer">
                             <img class="button-img" src="/static/data/buzzer.png">
                         </button>
@@ -61,7 +62,7 @@
                             <img class="button-img" src="/static/data/forward.png">
                         </button>
                     </div>
-                    <div class="speed-controller">
+                    <div class="speed-controller gamepad">
                         
                         <span class="text1" id="speed-display">1.00</span>
                         <input type="range" class="slider" id="speed-slider" min="0.2" max="1" step="0.05" value="1">
@@ -75,6 +76,10 @@
                         <div class="exposure-controller">
                             <span class="text1" id="exposure-display">1.00</span>
                             <input type="range" class="slider" id="exposure-slider" min="1000" max="20000" step="500" value="3000">
+                        </div>
+                        <div class="dioptres-controller">
+                            <span class="text1" id="dioptres-display">1.00</span>
+                            <input type="range" class="slider" id="dioptres-slider" min="0.01" max="10" step="0.01" value="1">
                         </div>
                     </div>
                 </div>

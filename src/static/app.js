@@ -161,6 +161,8 @@ function bind_slider(sliderId, displayId, fmt, cmd) {
 bind_slider('speed-slider', 'speed-display', v => v.toFixed(2), 'speed');
 bind_slider('gain-slider', 'gain-display', v => v.toFixed(2), 'gain');
 bind_slider('exposure-slider', 'exposure-display', v => v.toFixed(0), 'exposure');
+bind_slider('dioptres-slider', 'dioptres-display', v => v.toFixed(0), 'focus');
+
 
 async function poll_status() {
     try {
@@ -209,7 +211,10 @@ window.addEventListener("gamepadconnected", (e) => {
         gamepad_loop_started = true;
         gamepad_frames = 0;
         gamepad_ready = false;
-        document.querySelector(".gamepad").classList.add("hided");
+
+        const to_hide = document.querySelectorAll(".gamepad");
+        console.log(to_hide);
+        to_hide.forEach(el => el.classList.add("hided"));
     }
 
 });
@@ -219,7 +224,8 @@ window.addEventListener("gamepaddisconnected", (e) => {
     gamepad_frames = 0;
     gamepad_ready = false;
     send({ cmd: 'mot', direction: 'stop' });
-    document.querySelector(".gamepad").classList.remove("hided");
+    const to_hide = document.querySelectorAll(".gamepad");
+    to_hide.forEach(el => el.classList.remove("hided"));
 });
 
 function gamepad_loop() {
@@ -318,4 +324,81 @@ function gamepad_loop() {
     }
 
 
+}
+
+
+
+// websocket encoder camera part (ai)
+
+
+let vws = null, decoder = null, vCodec = null, vDesc = null, needKey = true;
+const canvas = document.getElementById('stream-id');
+const vctx = canvas.getContext('2d');
+
+function b64bytes(b64) {
+    const s = atob(b64), a = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+    return a;
+}
+
+function make_decoder() {
+    if (decoder) { try { decoder.close(); } catch (e) {} }
+    decoder = new VideoDecoder({
+        output: (f) => {
+            canvas.width = f.displayWidth;
+            canvas.height = f.displayHeight;
+            vctx.drawImage(f, 0, 0);
+            f.close();
+        },
+        error: () => { needKey = true; }
+    });
+    decoder.configure({
+        codec: vCodec,
+        description: vDesc,
+        optimizeForLatency: true
+    });
+}
+
+function feed_video(buf) {
+    if (needKey) {
+        if (!vCodec) return;
+        make_decoder();
+        decoder.decode(new EncodedVideoChunk(
+            { type: 'key', timestamp: performance.now() * 1000, data: buf }));
+        needKey = false;
+        return;
+    }
+    if (decoder && decoder.state === 'configured') {
+        decoder.decode(new EncodedVideoChunk(
+            { type: 'delta', timestamp: performance.now() * 1000, data: buf }));
+    }
+}
+
+async function connect_video() {
+    try {
+        const r = await fetch('/ws_ticket');
+        if (!r.ok) throw 0;
+        const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+        vws = new WebSocket(scheme + '://' + location.host + '/ws_video?ticket=' + await r.text());
+        vws.binaryType = 'arraybuffer';
+        vws.onmessage = (e) => {
+            if (typeof e.data === 'string') {
+                const m = JSON.parse(e.data);
+                if (m.t === 'cfg') { vCodec = m.codec; vDesc = b64bytes(m.desc); }
+                if (m.t === 'reset') needKey = true;
+                return;
+            }
+            feed_video(e.data);
+        };
+        vws.onclose = () => { needKey = true; setTimeout(connect_video, 2000); };
+        vws.onerror = () => { try { vws.close(); } catch (e) {} };
+    } catch (e) { setTimeout(connect_video, 2000); }
+}
+
+if ('VideoDecoder' in window) {
+    connect_video();
+} else {
+    const img = document.createElement('img');
+    img.src = '/video_feed';
+    document.querySelector('.stream').prepend(img);
 }
