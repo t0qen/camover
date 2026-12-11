@@ -11,6 +11,7 @@ import json
 from flask_sock import Sock
 from stream import H264Broadcaster, sender_loop
 from picamera2.encoders import H264Encoder
+from libcamera import controls
 
 app = Flask(__name__)
 
@@ -78,21 +79,15 @@ class CameraStream:
 
 
 def generate_frames(robot):
-    global connected_clients
-    # if connected_clients > 0:
-    with connected_clients_lock:
-        connected_clients += 1
-    try:
-        while True:
-            data = robot.streamer.latest(0.5)
-            if data:
-                yield (b'--frame\r\n'
-                    b'Content-Type: image/jpeg\r\n'
-                    b'Content-Length: ' + str(len(data)).encode() + b'\r\n\r\n'
-                    + data + b'\r\n')
-    finally:
-        with connected_clients_lock:
-            connected_clients -= 1
+
+    while True:
+        data = robot.streamer.latest(0.5)
+        if data:
+            yield (b'--frame\r\n'
+                b'Content-Type: image/jpeg\r\n'
+                b'Content-Length: ' + str(len(data)).encode() + b'\r\n\r\n'
+                + data + b'\r\n')
+
 
 
 def require_auth(f):
@@ -110,7 +105,15 @@ def require_auth(f):
 
 # websocket management (ai)
 _tickets = {}
+ws_users = set()
 
+def broadcast_users():
+    payload = json.dumps({"t": "users", "n": len(ws_users)})
+    for cl in list(ws_users):
+        try:
+            cl.send(payload)
+        except Exception:
+            pass
 
 def _new_ticket():
     t = uuid.uuid4().hex
@@ -136,39 +139,50 @@ def _register_ws(robot):
                 pass
             return
         global current_speed
-        while True:
-            try:
+        ws_users.add(ws)
+        broadcast_users()
+        
+        try:
+            while True:
                 raw = ws.receive()
-            except Exception:
-                return
-            try:
-                msg = json.loads(raw)
-            except Exception:
-                continue
-            cmd = msg.get("cmd")
-            if cmd == "drive":
-                robot.last_cmd = time.monotonic()
-                thrust = float(msg.get("thrust") or 0)
-                angle = float(msg.get("angle") or 0)
-                forward = float(msg.get("forward") or 0)
-                robot.drive(thrust, angle, forward)
-                print("[fpv.py] drive !")
-            if cmd == "mot":
-                robot.last_cmd = time.monotonic()
-                robot.mot(msg.get("direction", "stop"), current_speed)
-            elif cmd == "speed":
-                current_speed = float(msg.get("value", 1.0))
-            elif cmd == "buzzer":
-                robot.toggle_buzzer()
-            elif cmd == "gain":
-                robot.set_camera_gain(float(msg.get("value", 10.0)))
-            elif cmd == "exposure":
-                robot.set_camera_exposure(float(msg.get("value", 3000)))
-            elif cmd == "focus":
-                robot.camera.set_controls({
-                    "AfMode": controls.AfModeEnum.Manual,
-                    "LensPosition": float(msg.get("value", 1.0)),
-                })
+                if raw is None:
+                    break
+
+                try:
+                    msg = json.loads(raw)
+                except Exception:
+                    continue
+                cmd = msg.get("cmd")
+                if cmd == "drive":
+                    robot.last_cmd = time.monotonic()
+                    thrust = float(msg.get("thrust") or 0)
+                    angle = float(msg.get("angle") or 0)
+                    forward = float(msg.get("forward") or 0)
+                    robot.drive(thrust, angle, forward)
+                    print("[fpv.py] drive !")
+                if cmd == "mot":
+                    robot.last_cmd = time.monotonic()
+                    robot.mot(msg.get("direction", "stop"), current_speed)
+                elif cmd == "speed":
+                    current_speed = float(msg.get("value", 1.0))
+                elif cmd == "buzzer":
+                    robot.toggle_buzzer()
+                elif cmd == "gain":
+                    robot.set_camera_gain(float(msg.get("value", 10.0)))
+                elif cmd == "exposure":
+                    robot.set_camera_exposure(float(msg.get("value", 3000)))
+                elif cmd == "focus":
+                    robot.camera.set_controls({
+                        "AfMode": controls.AfModeEnum.Manual,
+                        "LensPosition": float(msg.get("value", 1.0)),
+                    })
+
+        except Exception:
+            pass
+        finally:
+            ws_users.discard(ws)
+            broadcast_users()
+        
 
     @sock.route('/ws_video')
     def ws_video(ws):
@@ -181,6 +195,8 @@ def _register_ws(robot):
                 time.sleep(1)
         finally:
             robot.h264.unregister(cl)
+
+
     print("[fpv.py] active ws")
 
 
@@ -218,8 +234,9 @@ def start_fpv(robot):
     @app.route('/video_feed')
     @require_auth
     def video_feed():
-        return Response(generate_frames(robot), mimetype='multipart/x-mixed-replace; boundary=frame')
-    
+        #return Response(generate_frames(robot), mimetype='multipart/x-mixed-replace; boundary=frame')
+        return True
+        
     @app.route('/')
     @require_auth
     def index():
@@ -252,11 +269,6 @@ def start_fpv(robot):
         robot.set_camera_exposure(float(exposure))
         return "[fpv.py] new exposure set"
 
-    @app.route('/clients')
-    @require_auth
-    def clients_count():
-        # global connected_clients
-        return str(connected_clients)
 
     @app.route('/battery')
     @require_auth
@@ -280,8 +292,7 @@ def start_fpv(robot):
         return jsonify(
             battery=robot.battery_level(),
             cpu_temp=_read_cpu_temp(),
-            clients=connected_clients,
-            fps=robot.streamer.fps_measured,
+            clients=len(ws_users),
         )
 
     @app.route('/ws_ticket')

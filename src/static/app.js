@@ -21,10 +21,9 @@ function send_with_http(obj) { // back up if websocket doesnt work
 }
 
 function send(obj) {
-    console.log(obj);
+
     if (ws_ready && ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(obj));
-        console.log("SENDS");
+        try { ws.send(JSON.stringify(obj)); } catch (e) { ws_ready = false; }
     } else {  // if ws doesnt work
         send_with_http(obj);
     }
@@ -47,6 +46,14 @@ async function connect_ws() {
             setTimeout(connect_ws, 2000); // automaticly reconnects
         };
         ws.onerror = () => { try { ws.close(); } catch (e) { } };
+        ws.onmessage = (e) => {
+            try {
+                const m = JSON.parse(e.data);
+                if (m.t === 'users')
+                    document.getElementById('connected-clients-display').textContent = 'people: ' + m.n;
+            } catch (err) { }
+        };
+
     } catch (e) {
         setTimeout(connect_ws, 2000);
     }
@@ -161,7 +168,7 @@ function bind_slider(sliderId, displayId, fmt, cmd) {
 bind_slider('speed-slider', 'speed-display', v => v.toFixed(2), 'speed');
 bind_slider('gain-slider', 'gain-display', v => v.toFixed(2), 'gain');
 bind_slider('exposure-slider', 'exposure-display', v => v.toFixed(0), 'exposure');
-bind_slider('dioptres-slider', 'dioptres-display', v => v.toFixed(0), 'focus');
+bind_slider('dioptres-slider', 'dioptres-display', v => (1 / v).toFixed(2) + 'm', 'focus');
 
 
 async function poll_status() {
@@ -213,7 +220,6 @@ window.addEventListener("gamepadconnected", (e) => {
         gamepad_ready = false;
 
         const to_hide = document.querySelectorAll(".gamepad");
-        console.log(to_hide);
         to_hide.forEach(el => el.classList.add("hided"));
     }
 
@@ -237,7 +243,8 @@ function gamepad_loop() {
     }
 
     const gp = gamepads && [...gamepads].find(p => p && p.connected);
-
+    if (!gp) return;
+    
     if (!gamepad_ready) {
         gamepad_frames++;
         if (gamepad_frames > 10 && gp.buttons[7].value > 0.9 && gp.axes[1] > 0.9) {
@@ -287,10 +294,9 @@ function gamepad_loop() {
         } else {
             gamepad_steering_wheel = Math.sign(gamepad_steering_wheel) * (Math.abs(gamepad_steering_wheel) - DEAD_ZONE) / (1 - DEAD_ZONE);
         }
-        
+
         gamepad_steering_wheel = Math.sign(gamepad_steering_wheel) * Math.pow(Math.abs(gamepad_steering_wheel), 2);
-        
-        console.log(gamepad_steering_wheel);
+
 
         // if (gamepad_thrust == 0 && gamepad_steering_wheel == 0) {
         //     send({ cmd: 'mot', direction: 'stop' });
@@ -342,7 +348,7 @@ function b64bytes(b64) {
 }
 
 function make_decoder() {
-    if (decoder) { try { decoder.close(); } catch (e) {} }
+    if (decoder) { try { decoder.close(); } catch (e) { } }
     decoder = new VideoDecoder({
         output: (f) => {
             canvas.width = f.displayWidth;
@@ -391,7 +397,7 @@ async function connect_video() {
             feed_video(e.data);
         };
         vws.onclose = () => { needKey = true; setTimeout(connect_video, 2000); };
-        vws.onerror = () => { try { vws.close(); } catch (e) {} };
+        vws.onerror = () => { try { vws.close(); } catch (e) { } };
     } catch (e) { setTimeout(connect_video, 2000); }
 }
 

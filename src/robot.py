@@ -37,7 +37,7 @@ class Robot:
         self.camera.start()
         self.camera.set_controls({
             "AeEnable": False,
-            "ExposureTime": 3000,
+            "ExposureTime": 15000,
             "AnalogueGain": 10.0
         })
 
